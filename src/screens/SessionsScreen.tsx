@@ -1,5 +1,5 @@
 
-import React, { useCallback } from 'react';
+import React, { useCallback, useMemo } from 'react';
 
 import {
   View,
@@ -16,19 +16,16 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 
-import {
-  useNavigation,
-} from '@react-navigation/native';
+import { useNavigation } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 
-import type {
-  NativeStackNavigationProp,
-} from '@react-navigation/native-stack';
-
-import type { Category } from '../types/tutoring';
+import type { Category, TutorSession } from '../types/tutoring';
 import type { RootStackParamList } from '../navigation/types';
 
 import { useSessions } from '../hooks/useSessions';
 import { useFilterStore } from '../store/filterStore';
+
+import { filterSessions } from '../utils/filterSessions';
 
 import FilterChip from '../components/FilterChip';
 import SessionCard from '../components/SessionCard';
@@ -43,9 +40,7 @@ const categories: (Category | 'All')[] = [
   'Business',
 ];
 
-type NavigationProp = NativeStackNavigationProp<
-  RootStackParamList
->;
+type NavigationProp = NativeStackNavigationProp<RootStackParamList>;
 
 export default function SessionsScreen() {
   const navigation = useNavigation<NavigationProp>();
@@ -69,6 +64,18 @@ export default function SessionsScreen() {
     (state) => state.setSelectedCategory
   );
 
+  // Memoize filtered sessions to avoid unnecessary filtering.
+  const filteredSessions = useMemo(
+    () => filterSessions(sessions, searchQuery, selectedCategory),
+    [sessions, searchQuery, selectedCategory]
+  );
+
+  // Memoize the displayed session count.
+  const sessionCount = useMemo(
+    () => filteredSessions.length,
+    [filteredSessions]
+  );
+
   // Navigate to session details.
   const handleSessionPress = useCallback(
     (sessionId: number) => {
@@ -88,13 +95,30 @@ export default function SessionsScreen() {
     Keyboard.dismiss();
   }, [setSearchQuery, setSelectedCategory]);
 
+  // Clear only the search input.
+  const handleClearSearchInput = useCallback(() => {
+    setSearchQuery('');
+  }, [setSearchQuery]);
+
   // Retry loading sessions from Supabase.
   const handleRetry = useCallback(() => {
     fetchSessions();
   }, [fetchSessions]);
 
+  // Render an individual session card.
+  const renderSessionItem = useCallback(
+    ({ item }: { item: TutorSession }) => (
+      <SessionCard
+        session={item}
+        booked={false}
+        onPress={() => handleSessionPress(item.id)}
+      />
+    ),
+    [handleSessionPress]
+  );
+
   // Display loading, error, or empty results.
-  const renderEmptyState = () => {
+  const renderEmptyState = useCallback(() => {
     if (loading) {
       return (
         <View style={styles.statusContainer}>
@@ -154,7 +178,7 @@ export default function SessionsScreen() {
         </Text>
 
         <Text style={styles.emptyMessage}>
-          Try another search or select a different category.
+          No sessions match your search.
         </Text>
 
         <Pressable
@@ -167,7 +191,7 @@ export default function SessionsScreen() {
         </Pressable>
       </View>
     );
-  };
+  }, [loading, error, handleRetry, handleClearSearch]);
 
   return (
     <SafeAreaView
@@ -175,8 +199,9 @@ export default function SessionsScreen() {
       edges={['top', 'left', 'right']}
     >
       <FlatList
-        data={sessions}
+        data={filteredSessions}
         keyExtractor={(item) => item.id.toString()}
+        renderItem={renderSessionItem}
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.listContent}
         keyboardShouldPersistTaps="handled"
@@ -238,7 +263,7 @@ export default function SessionsScreen() {
 
               {searchQuery.length > 0 && (
                 <Pressable
-                  onPress={() => setSearchQuery('')}
+                  onPress={handleClearSearchInput}
                   hitSlop={10}
                   accessibilityRole="button"
                   accessibilityLabel="Clear search"
@@ -270,9 +295,7 @@ export default function SessionsScreen() {
                     key={category}
                     label={category}
                     selected={selectedCategory === category}
-                    onPress={() =>
-                      setSelectedCategory(category)
-                    }
+                    onPress={() => setSelectedCategory(category)}
                   />
                 ))}
               </ScrollView>
@@ -292,13 +315,13 @@ export default function SessionsScreen() {
 
               <View style={styles.countBadge}>
                 <Text style={styles.countText}>
-                  {sessions.length}
+                  {sessionCount}
                 </Text>
               </View>
             </View>
 
             {/* REFRESH ERROR NOTICE */}
-            {!!error && sessions.length > 0 && (
+            {!!error && filteredSessions.length > 0 && (
               <View style={styles.errorBanner}>
                 <Ionicons
                   name="alert-circle-outline"
@@ -319,14 +342,6 @@ export default function SessionsScreen() {
             )}
           </View>
         }
-
-        renderItem={({ item }) => (
-          <SessionCard
-            session={item}
-            booked={false}
-            onPress={() => handleSessionPress(item.id)}
-          />
-        )}
 
         ListEmptyComponent={renderEmptyState}
 
