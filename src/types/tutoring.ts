@@ -30,12 +30,16 @@ export type TutorSession = {
   color: string;
 };
 
-export type Booking = {
-  id: number;
+
+export interface Booking {
+  id: string;
   user_id: string;
   session_id: number;
   student_id: string;
+  student_number: string | null;
   topic: string;
   checked_in: boolean;
+  status: 'Confirmed' | 'Cancelled' | 'Completed';
   created_at: string;
-};
+}
+

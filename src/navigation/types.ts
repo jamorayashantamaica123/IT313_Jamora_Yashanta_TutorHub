@@ -8,11 +8,9 @@ export type TabParamList = {
 };
 
 export type RootStackParamList = {
+  Login: undefined;
+  Register: undefined;
   AppTabs: NavigatorScreenParams<TabParamList> | undefined;
-  SessionDetails: {
-    sessionId: number;
-  };
-  BookSession: {
-    sessionId: number;
-  };
+  SessionDetails: { sessionId: number };
+  BookSession: { sessionId: number };
 };

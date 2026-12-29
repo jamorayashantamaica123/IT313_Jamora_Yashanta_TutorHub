@@ -1,116 +1,322 @@
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
-  View,
-  Text,
-  FlatList,
-  StyleSheet,
+  ActivityIndicator,
   Alert,
+  FlatList,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
 } from 'react-native';
 
-import { sampleSessions } from '../data/sessions';
-import { useBookingStore } from '../store/bookingStore';
-import StatusView from '../components/StatusView';
+import { useBookings } from '../hooks/useBookings';
+import { checkInToSession } from '../services/checkInService';
+import { getSessionById } from '../services/sessionService';
+
+import {
+  scheduleSessionReminder,
+  cancelSessionReminder,
+  hasSessionReminder,
+} from '../services/reminderService';
 
 export default function MyBookingsScreen() {
-  const bookings = useBookingStore((state) => state.bookings);
-  const cancelBooking = useBookingStore(
-    (state) => state.cancelBooking
-  );
+  const {
+    bookings,
+    loading,
+    error,
+    refreshing,
+    refreshBookings,
+    cancelBooking,
+    cancelPending,
+  } = useBookings();
 
-  const activeBookings = bookings.filter(
-    (booking) => booking.status === 'Confirmed'
-  );
+  const [checkingInId, setCheckingInId] = useState<string | null>(null);
+  const [reminders, setReminders] = useState<Record<string, boolean>>({});
+  const [reminderLoadingId, setReminderLoadingId] = useState<string | null>(null);
 
-  const handleCancel = (bookingId: string, subject: string) => {
+  // Load saved reminder states.
+  useEffect(() => {
+    let active = true;
+
+    const loadReminders = async () => {
+      const results = await Promise.all(
+        bookings.map(async (booking) => ({
+          id: booking.id,
+          enabled: await hasSessionReminder(booking.id),
+        })),
+      );
+
+      if (active) {
+        const reminderState: Record<string, boolean> = {};
+
+        results.forEach((item) => {
+          reminderState[item.id] = item.enabled;
+        });
+
+        setReminders(reminderState);
+      }
+    };
+
+    loadReminders().catch(() => {
+      if (active) setReminders({});
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [bookings]);
+
+  const handleCancel = (bookingId: string) => {
     Alert.alert(
       'Cancel Booking',
-      `Are you sure you want to cancel your booking for ${subject}?`,
+      'Are you sure you want to cancel this booking?',
       [
-        {
-          text: 'Keep Booking',
-          style: 'cancel',
-        },
+        { text: 'Keep Booking', style: 'cancel' },
         {
           text: 'Cancel Booking',
           style: 'destructive',
-          onPress: () => {
-            cancelBooking(bookingId);
-            Alert.alert(
-              'Booking Cancelled',
-              'Your booking has been cancelled.'
-            );
+          onPress: async () => {
+            try {
+              await cancelBooking(bookingId);
+
+              // Cancel an associated reminder too.
+              await cancelSessionReminder(bookingId);
+
+              setReminders((previous) => ({
+                ...previous,
+                [bookingId]: false,
+              }));
+
+              Alert.alert('Success', 'Your booking has been cancelled.');
+            } catch {
+              Alert.alert('Cancellation failed', 'Please try again.');
+            }
           },
         },
-      ]
+      ],
     );
   };
+
+  const handleCheckIn = async (
+    bookingId: string,
+    sessionId: number,
+  ) => {
+    try {
+      setCheckingInId(bookingId);
+
+      const session = await getSessionById(sessionId);
+
+      if (session.lat == null || session.lng == null) {
+        Alert.alert(
+          'Location unavailable',
+          'The tutoring room coordinates have not been configured.',
+        );
+        return;
+      }
+
+      const result = await checkInToSession(
+        bookingId,
+        session.lat,
+        session.lng,
+      );
+
+      if (result.success) {
+        await refreshBookings();
+        Alert.alert('Check-in successful', result.message);
+      } else {
+        Alert.alert('Outside check-in area', result.message);
+      }
+    } catch (error) {
+      Alert.alert(
+        'Check-in failed',
+        error instanceof Error
+          ? error.message
+          : 'Unable to complete check-in.',
+      );
+    } finally {
+      setCheckingInId(null);
+    }
+  };
+
+  const handleReminder = async (
+    bookingId: string,
+    sessionId: number,
+  ) => {
+    try {
+      setReminderLoadingId(bookingId);
+
+      if (reminders[bookingId]) {
+        await cancelSessionReminder(bookingId);
+
+        setReminders((previous) => ({
+          ...previous,
+          [bookingId]: false,
+        }));
+
+        Alert.alert(
+          'Reminder Cancelled',
+          'Your session reminder has been cancelled.',
+        );
+        return;
+      }
+
+      const session = await getSessionById(sessionId);
+
+      await scheduleSessionReminder(
+        bookingId,
+        session.subject,
+        session.room,
+        session.day,
+        session.start_time,
+      );
+
+      setReminders((previous) => ({
+        ...previous,
+        [bookingId]: true,
+      }));
+
+      Alert.alert(
+        'Reminder Set',
+        `You will receive a reminder 15 minutes before ${session.subject}.`,
+      );
+    } catch (error) {
+      Alert.alert(
+        'Reminder Error',
+        error instanceof Error
+          ? error.message
+          : 'Unable to set reminder.',
+      );
+    } finally {
+      setReminderLoadingId(null);
+    }
+  };
+
+  if (loading) {
+    return (
+      <View style={styles.center}>
+        <ActivityIndicator size="large" color="#344E41" />
+        <Text style={styles.message}>Loading your bookings...</Text>
+      </View>
+    );
+  }
+
+  if (error) {
+    return (
+      <View style={styles.center}>
+        <Text style={styles.errorText}>
+          Unable to load your bookings.
+        </Text>
+        <Pressable onPress={() => refreshBookings()}>
+          <Text style={styles.retryText}>Try Again</Text>
+        </Pressable>
+      </View>
+    );
+  }
 
   return (
     <View style={styles.container}>
       <Text style={styles.title}>My Bookings</Text>
       <Text style={styles.subtitle}>
-        Manage your confirmed tutoring sessions.
+        View and manage your tutoring reservations.
       </Text>
 
-      {activeBookings.length === 0 ? (
-        <StatusView
-          type="empty"
-          message="You don't have any confirmed bookings yet."
-        />
-      ) : (
-        <FlatList
-          data={activeBookings}
-          keyExtractor={(item) => item.id}
-          contentContainerStyle={styles.list}
-          showsVerticalScrollIndicator={false}
-          renderItem={({ item }) => {
-            const session = sampleSessions.find(
-              (sessionItem) => sessionItem.id === item.session_id
-            );
+      <FlatList
+        data={bookings}
+        keyExtractor={(item) => String(item.id)}
+        refreshing={refreshing}
+        onRefresh={() => refreshBookings()}
+        contentContainerStyle={
+          bookings.length === 0 ? styles.emptyContainer : styles.listContent
+        }
+        ListEmptyComponent={
+          <Text style={styles.emptyText}>
+            You haven't booked any tutoring sessions yet.
+          </Text>
+        }
+        renderItem={({ item }) => (
+          <View style={styles.bookingCard}>
+            <View style={styles.cardHeader}>
+              <Text style={styles.sessionTitle}>
+                Tutoring Session #{item.session_id}
+              </Text>
 
-            if (!session) return null;
+              <Text
+                style={[
+                  styles.status,
+                  item.status === 'Cancelled'
+                    ? styles.cancelled
+                    : styles.confirmed,
+                ]}
+              >
+                {item.status}
+              </Text>
+            </View>
 
-            return (
-              <View style={styles.card}>
-                <View style={styles.cardHeader}>
-                  <Text style={styles.subject}>
-                    {session.subject}
-                  </Text>
-                  <Text style={styles.status}>Confirmed</Text>
-                </View>
+            <Text style={styles.detail}>
+              Student ID: {item.student_number ?? 'Not provided'}
+            </Text>
 
-                <Text style={styles.detail}>
-                  Tutor: {session.tutor}
-                </Text>
-                <Text style={styles.detail}>
-                  Student: {item.student_name}
-                </Text>
-                <Text style={styles.detail}>
-                  Schedule: {session.day}, {session.start_time} - {session.end_time}
-                </Text>
-                <Text style={styles.detail}>
-                  Location: {session.room}
-                </Text>
-                <Text style={styles.detail}>
-                  Learning Topic: {item.topic}
-                </Text>
+            <Text style={styles.detail}>
+              Topic: {item.topic}
+            </Text>
 
-                <Text style={styles.date}>
-                  Booked on: {new Date(item.created_at).toLocaleDateString()}
-                </Text>
+            <Text style={styles.date}>
+              Booked: {new Date(item.created_at).toLocaleDateString()}
+            </Text>
 
-                <Text
-                  style={styles.cancelButton}
-                  onPress={() => handleCancel(item.id, session.subject)}
+            {item.checked_in && (
+              <Text style={styles.checkedInLabel}>
+                ✓ Checked In
+              </Text>
+            )}
+
+            {item.status === 'Confirmed' && !item.checked_in && (
+              <Pressable
+                style={styles.checkInButton}
+                disabled={checkingInId === item.id}
+                onPress={() => handleCheckIn(item.id, item.session_id)}
+              >
+                <Text style={styles.checkInButtonText}>
+                  {checkingInId === item.id ? 'Checking in...' : 'Check In'}
+                </Text>
+              </Pressable>
+            )}
+
+            {item.status === 'Confirmed' && (
+              <>
+                <Pressable
+                  style={styles.reminderButton}
+                  disabled={reminderLoadingId === item.id}
+                  onPress={() => handleReminder(item.id, item.session_id)}
                 >
-                  Cancel Booking
-                </Text>
-              </View>
-            );
-          }}
-        />
-      )}
+                  <Text style={styles.reminderButtonText}>
+                    {reminderLoadingId === item.id
+                      ? 'Please wait...'
+                      : reminders[item.id]
+                        ? 'Cancel Reminder'
+                        : 'Set Reminder'}
+                  </Text>
+                </Pressable>
+
+                <Pressable
+                  style={styles.cancelButton}
+                  disabled={
+                    cancelPending ||
+                    checkingInId === item.id ||
+                    reminderLoadingId === item.id
+                  }
+                  onPress={() => handleCancel(item.id)}
+                >
+                  <Text style={styles.cancelButtonText}>
+                    {cancelPending ? 'Please wait...' : 'Cancel Booking'}
+                  </Text>
+                </Pressable>
+              </>
+            )}
+          </View>
+        )}
+      />
     </View>
   );
 }
@@ -118,71 +324,134 @@ export default function MyBookingsScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F8FAF6',
+    backgroundColor: '#F6F7F2',
+    padding: 20,
+  },
+  center: {
+    flex: 1,
+    backgroundColor: '#F6F7F2',
+    justifyContent: 'center',
+    alignItems: 'center',
     padding: 24,
   },
   title: {
-    fontSize: 26,
+    fontSize: 28,
     fontWeight: 'bold',
     color: '#344E41',
+    marginBottom: 6,
   },
   subtitle: {
-    color: '#71816A',
-    marginTop: 8,
-    marginBottom: 22,
+    fontSize: 14,
+    color: '#6B756D',
+    marginBottom: 20,
   },
-  list: {
-    paddingBottom: 30,
+  listContent: {
+    paddingBottom: 20,
   },
-  card: {
+  emptyContainer: {
+    flexGrow: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  emptyText: {
+    color: '#6B756D',
+    textAlign: 'center',
+    fontSize: 15,
+  },
+  bookingCard: {
     backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#DCE5D6',
-    borderRadius: 16,
+    borderRadius: 14,
     padding: 18,
-    marginBottom: 16,
+    marginBottom: 14,
   },
   cardHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 12,
-    flexWrap: 'wrap',
+    marginBottom: 14,
     gap: 8,
   },
-  subject: {
-    fontSize: 19,
+  sessionTitle: {
+    flex: 1,
+    fontSize: 16,
     fontWeight: 'bold',
     color: '#344E41',
-    flex: 1,
   },
   status: {
-    color: '#52765A',
-    backgroundColor: '#E7F0E3',
-    paddingHorizontal: 10,
+    fontSize: 11,
+    fontWeight: 'bold',
+    paddingHorizontal: 9,
     paddingVertical: 5,
-    borderRadius: 20,
-    fontSize: 12,
-    fontWeight: '600',
+    borderRadius: 8,
+    overflow: 'hidden',
+  },
+  confirmed: {
+    backgroundColor: '#E3EEE4',
+    color: '#344E41',
+  },
+  cancelled: {
+    backgroundColor: '#FCE8E6',
+    color: '#B42318',
   },
   detail: {
     fontSize: 14,
-    color: '#71816A',
-    marginBottom: 8,
+    color: '#59665D',
+    marginBottom: 7,
   },
   date: {
     fontSize: 12,
-    color: '#999999',
-    marginTop: 8,
-    marginBottom: 15,
+    color: '#89928B',
+    marginTop: 5,
+  },
+  checkedInLabel: {
+    color: '#344E41',
+    fontWeight: 'bold',
+    marginTop: 12,
+  },
+  checkInButton: {
+    marginTop: 16,
+    backgroundColor: '#344E41',
+    borderRadius: 9,
+    padding: 12,
+    alignItems: 'center',
+  },
+  checkInButtonText: {
+    color: '#FFFFFF',
+    fontWeight: '600',
+  },
+  reminderButton: {
+    marginTop: 12,
+    backgroundColor: '#E8EDE5',
+    borderRadius: 9,
+    padding: 12,
+    alignItems: 'center',
+  },
+  reminderButtonText: {
+    color: '#344E41',
+    fontWeight: '600',
   },
   cancelButton: {
-    color: '#B34E4E',
-    fontWeight: '600',
-    textAlign: 'center',
-    padding: 12,
+    marginTop: 12,
     borderWidth: 1,
-    borderColor: '#E8CACA',
-    borderRadius: 10,
+    borderColor: '#B42318',
+    borderRadius: 9,
+    padding: 11,
+    alignItems: 'center',
+  },
+  cancelButtonText: {
+    color: '#B42318',
+    fontWeight: '600',
+  },
+  message: {
+    marginTop: 12,
+    color: '#6B756D',
+  },
+  errorText: {
+    color: '#B42318',
+    marginBottom: 12,
+  },
+  retryText: {
+    color: '#344E41',
+    fontWeight: 'bold',
   },
 });

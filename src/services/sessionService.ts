@@ -24,6 +24,30 @@ export async function getSessions(): Promise<TutorSession[]> {
 }
 
 /**
+ * Retrieves one tutoring session using its ID.
+ */
+export async function getSessionById(
+  sessionId: number,
+): Promise<TutorSession> {
+  const { data, error } = await supabase
+    .from('sessions')
+    .select('*')
+    .eq('id', sessionId)
+    .single();
+
+  if (error) {
+    console.error('Error fetching session:', error.message);
+    throw new Error(error.message);
+  }
+
+  return {
+    ...data,
+    start_time: formatDatabaseTime(data.start_time),
+    end_time: formatDatabaseTime(data.end_time),
+  } as TutorSession;
+}
+
+/**
  * Converts PostgreSQL TIME values (HH:mm:ss)
  * into the AM/PM format used by TutorHub.
  */

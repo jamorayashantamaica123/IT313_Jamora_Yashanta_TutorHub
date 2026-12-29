@@ -6,12 +6,19 @@ import { Ionicons } from '@expo/vector-icons';
 import SessionsScreen from '../screens/SessionsScreen';
 import MyBookingsScreen from '../screens/MyBookingsScreen';
 import ProfileScreen from '../screens/ProfileScreen';
+import { useBookings } from '../hooks/useBookings';
 
 import type { TabParamList } from './types';
 
 const Tab = createBottomTabNavigator<TabParamList>();
 
 export default function AppTabs() {
+  const { bookings } = useBookings();
+
+  const activeBookingCount = bookings.filter(
+    (booking) => booking.status === 'Confirmed',
+  ).length;
+
   return (
     <Tab.Navigator
       screenOptions={({ route }) => ({
@@ -59,7 +66,16 @@ export default function AppTabs() {
       <Tab.Screen
         name="MyBookings"
         component={MyBookingsScreen}
-        options={{ title: 'Bookings' }}
+        options={{
+          title: 'Bookings',
+          tabBarBadge:
+            activeBookingCount > 0 ? activeBookingCount : undefined,
+          tabBarBadgeStyle: {
+            backgroundColor: '#344E41',
+            color: '#FFFFFF',
+            fontSize: 10,
+          },
+        }}
       />
 
       <Tab.Screen

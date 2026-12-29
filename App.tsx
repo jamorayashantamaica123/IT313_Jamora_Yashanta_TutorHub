@@ -7,6 +7,7 @@ import * as SplashScreen from 'expo-splash-screen';
 import RootNavigator from './src/navigation/RootNavigator';
 import { useFilterStore } from './src/store/filterStore';
 import { useProfileStore } from './src/store/profileStore';
+import { AuthProvider } from './src/context/AuthContext';
 
 SplashScreen.preventAutoHideAsync();
 
@@ -43,9 +44,11 @@ export default function App() {
 
   return (
     <QueryClientProvider client={queryClient}>
-      <NavigationContainer>
-        <RootNavigator />
-      </NavigationContainer>
-    </QueryClientProvider>
+  <AuthProvider>
+    <NavigationContainer>
+      <RootNavigator />
+    </NavigationContainer>
+  </AuthProvider>
+</QueryClientProvider>
   );
 }
