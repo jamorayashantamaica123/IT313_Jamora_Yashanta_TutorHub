@@ -1,10 +1,15 @@
 
 import React, { useEffect } from 'react';
 import { NavigationContainer } from '@react-navigation/native';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import {
+  QueryClient,
+  QueryClientProvider,
+} from '@tanstack/react-query';
 import * as SplashScreen from 'expo-splash-screen';
 
 import RootNavigator from './src/navigation/RootNavigator';
+import ErrorBoundary from './src/components/ErrorBoundary';
+
 import { useFilterStore } from './src/store/filterStore';
 import { useProfileStore } from './src/store/profileStore';
 import { AuthProvider } from './src/context/AuthContext';
@@ -43,12 +48,14 @@ export default function App() {
   }
 
   return (
-    <QueryClientProvider client={queryClient}>
-  <AuthProvider>
-    <NavigationContainer>
-      <RootNavigator />
-    </NavigationContainer>
-  </AuthProvider>
-</QueryClientProvider>
+    <ErrorBoundary>
+      <QueryClientProvider client={queryClient}>
+        <AuthProvider>
+          <NavigationContainer>
+            <RootNavigator />
+          </NavigationContainer>
+        </AuthProvider>
+      </QueryClientProvider>
+    </ErrorBoundary>
   );
 }
